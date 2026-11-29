@@ -8,7 +8,7 @@
 
 ## Abstract
 
-SynAudit generates synthetic versions of two tabular datasets (UCI Adult and UCI Default of Credit Card Clients), streams real and synthetic records through Kafka, and monitors the synthetic stream live for statistical quality, distribution drift, machine-learning utility and privacy risk. Results are stored in InfluxDB and shown in a Streamlit dashboard. *(Final results summary to be added after the end-to-end run.)*
+SynAudit generates synthetic versions of two tabular datasets (UCI Adult and UCI Default of Credit Card Clients), streams real and synthetic records through Kafka, and monitors the synthetic stream live for statistical quality, distribution drift, machine-learning utility and privacy risk. Results are stored in InfluxDB and shown in a Streamlit dashboard. SynAudit monitors statistical quality on Kafka streams and evaluates drift, predictive utility and exact record overlap through CSV-based jobs.
 
 ## Contents
 
@@ -91,6 +91,8 @@ Use section 9 below for the Docker reservoir workflow and execution order.
 | Kafka producer | Publish canonical real and synthetic rows with dataset/source/record identity | `adult-real`, `adult-synthetic`, `credit-default-real`, `credit-default-synthetic` |
 | Reservoir sampling | Algorithm R; uniform sample of up to 1,000 arrivals from the retained topic, using bounded memory | `data/reference/<dataset>-<source>-reservoir.json` |
 | DGIM | Approximate counts/rates of binary conditions over a recent window | `data/reference/<dataset>-<source>-dgim.json`, plus InfluxDB writes when available |
+
+We standardized column names, trimmed whitespace and converted question marks and empty strings to missing values. For Adult, we removed the census sampling weight and standardized the income labels. For Credit Default, we replaced the coded headers with descriptive names. We retained repeated real observations and removed duplicates within each generated dataset.
 
 The reservoir algorithm lives in `ingestion/reservoir.py`. The service in
 `ingestion/reservoir_service.py` reads Kafka with `group_id=None`,
@@ -734,11 +736,28 @@ docker compose -f docker/docker-compose.yml stop
 ```
 
 This stops containers while preserving their data. `start` resumes existing containers;
-it does not apply changed image contents, environment variables or Compose configuration.
+it does not apply changed image contents, environment variables, or Compose configuration.
 The on-demand reservoir job creates its own temporary container and reads the current
 bind-mounted source. Do not delete Kafka or InfluxDB volumes to add sampling.
 
 ## 10. Results
+We generated 40,000 unique synthetic records for each dataset. Table 10.1 summarises statistical quality, predictive performance and exact record overlap. For each dataset, we evaluated both Hoeffding trees on the same 2,000 real test records.
+
+Table 10.1. Batch quality, final predictive performance and exact record overlap
+| Measure | UCI Adult | UCI Credit Default |
+|---|---:|---:|
+| Real input records | 48,842 | 30,000 |
+| Unique synthetic records | 40,000 | 40,000 |
+| Overall batch quality score (SDMetrics) | 0.938 | 0.869 |
+| Balanced accuracy, trained on real data | 0.743 | 0.635 |
+| Balanced accuracy, trained on synthetic data | 0.500 | 0.500 |
+| Synthetic records exactly matching a real record | 281 of 40,000 (0.70%) | 0 of 40,000 (0%) |
+
+**Ingestion and sampling**. In one recorded run, the Adult-real Kafka topic had 48,719 retained offsets against 48,842 source rows. The difference remained unexplained, so full record coverage could not be confirmed for that run. The reservoir sampler was configured to retain up to 1,000 arrivals per topic. The available run summary does not report the observed sample size for each of the four topics.
+
+**Statistical quality and predictive utility**. Adult achieved the higher batch quality score, yet both synthetic-trained classifiers predicted only the majority class at the final evaluation. Training on real data improved balanced accuracy by 24.3 percentage points on Adult and 13.5 points on Credit Default. The exact-match check found 281 matches in Adult. After removing the census sampling weight, 13.0% of the real Adult rows also repeated an earlier row, so an exact match alone cannot establish that the generator memorised a record.
+
+**Streaming quality and drift detection**. Across the recorded monitoring windows, CluStream found a larger difference between real and synthetic cluster membership on Credit Default than on Adult. The mean total variation distance between cluster membership proportions was 0.40 for Credit Default and 0.07 for Adult. In the separate controlled Adult drift experiment, all three numeric detectors identified every sudden shift of 0.5 standard deviations within the 2,000-record detection window. ADWIN detected these shifts after 136 records on average, compared with 401 for Page–Hinkley and 431 for the windowed Kolmogorov–Smirnov test.
 
 ## 11. Known issues and limitations
 
@@ -753,7 +772,11 @@ bind-mounted source. Do not delete Kafka or InfluxDB volumes to add sampling.
 - The Gaussian copula truncates heavy tails: `capital_gain` (Adult) and `pay_amt*` (Credit Default) reach only a fraction of the real maximum, though their means and spreads are correct.
 - It cannot enforce logical rules between categorical columns on its own; the Adult `relationship`/`sex`/`marital_status` rule is handled with a `FixedCombinations` constraint, but other latent rules may remain (section 5.4).
 - For Credit Default, modelling `pay_*` as categorical improves their marginals at a cost to cross-column correlation (column pair trends 0.92 to 0.84). See section 5.4 for the reasoning behind keeping it.
+
 ## 12. Conclusion and future work
+We developed SynAudit to evaluate the quality, predictive utility and privacy risks of synthetic tabular data using the UCI Adult and Credit Default datasets. The system combines live monitoring of Kafka records with batch evaluations of the same datasets. Reservoir sampling retains a bounded sample of past arrivals, while DGIM estimates the frequency of selected conditions in recent records. Together, these components let us examine both the history of a stream and its recent behaviour. Across both datasets, the clearest finding was the gap between statistical similarity and predictive utility. The generator closely reproduced several individual distributions, including the proportion of zero capital gains in Adult and the frequency of selected repayment codes in Credit Default. However, at the final evaluation, Hoeffding trees trained on synthetic data achieved a balanced accuracy of 0.500 on both real test sets. The corresponding models trained on real data achieved 0.743 on Adult and 0.635 on Credit Default. For these tasks, matching individual columns was insufficient to preserve the relationships needed for prediction. In the controlled Adult experiments, the drift and privacy evaluations provided complementary findings. ADWIN detected a sudden shift of half a standard deviation after 136 records on average, compared with 401 for Page–Hinkley and 431 for the windowed Kolmogorov–Smirnov test. The exact-match check found that 281 of 40,000 synthetic Adult rows matched a real row, while none of the 40,000 synthetic Credit Default rows did. These counts quantify exact overlap. Assessing whether an individual could be identified from a near match remains an open question. For future work, we would aim to improve and test the preservation of feature–target relationships. We would split the real data before fitting the generator, reserve an untouched real test set, and compare the current Gaussian ties with a generator that models each target class separately.
+
+
 ## 13. References
 
 - Becker, B. and Kohavi, R. (1996). *Adult*. UCI Machine Learning Repository.
@@ -768,3 +791,6 @@ bind-mounted source. Do not delete Kafka or InfluxDB volumes to add sampling.
 - Brodersen, K. H., Ong, C. S., Stephan, K. E. and Buhmann, J. M. (2010). The balanced accuracy and its posterior distribution. *20th International Conference on Pattern Recognition (ICPR)*, 3121–3124.
 - Aggarwal, C. C., Han, J., Wang, J. and Yu, P. S. (2003). A Framework for Clustering Evolving Data Streams. *Proceedings of the 29th International Conference on Very Large Data Bases (VLDB)*, pp. 81-92.
 - Cao, F., Ester, M., Qian, W. and Zhou, A. (2006). Density-Based Clustering over an Evolving Data Stream with Noise. *Proceedings of the 2006 SIAM International Conference on Data Mining (SDM)*, pp. 328-339.
+
+### AI use disclosure
+We used Claude and GPT models to help identify inconsistencies in the real-synthetic data pipeline and improve generator performance. We also used AI to perform code checks and validation for a synchronised pipeline for an end-to-end run. The authors are responsible for combining useful information and ideas, pipeline orchestration, dataset and open-source technology selection, and the text and interpretation of the results.
