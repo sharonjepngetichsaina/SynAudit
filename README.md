@@ -781,6 +781,9 @@ We developed SynAudit to evaluate the quality, predictive utility and privacy ri
 
 - Becker, B. and Kohavi, R. (1996). *Adult*. UCI Machine Learning Repository.
 - Yeh, I-C. (2009). *Default of Credit Card Clients*. UCI Machine Learning Repository.
+- Narkhede, N., Shapira, G. and Palino, T. (2017). Kafka: The Definitive Guide. O’Reilly Media.
+- GeeksforGeeks (2025). Reservoir Sampling. Updated 23 July 2025.
+- Joshi, M. (2019). DGIM Algorithm. Fnplus Club, Medium.
 - Patki, N., Wedge, R. and Veeramachaneni, K. (2016). *The Synthetic Data Vault*. IEEE DSAA.
 - Bifet, A. and Gavaldà, R. (2007). Learning from time-changing data with adaptive windowing. SIAM International Conference on Data Mining.
 - Page, E. S. (1954). Continuous inspection schemes. *Biometrika*, 41(1/2), 100–115.
